@@ -23,19 +23,11 @@ class Captain::Tools::HandoffTool < Captain::Tools::BasePublicTool
 
   private
 
-  def trigger_handoff(conversation, reason)
-    # post the reason as a private note
-    conversation.messages.create!(
-      message_type: :outgoing,
-      private: true,
-      sender: @assistant,
-      account: conversation.account,
-      inbox: conversation.inbox,
-      content: reason
-    )
-
-    # Trigger the bot handoff (sets status to open + dispatches events)
-    conversation.bot_handoff!
+  def trigger_handoff(_conversation, _reason)
+    # Signal to ResponseBuilderJob that handoff is requested
+    # The job will handle the actual bot_handoff! call outside the transaction
+    # to ensure after_commit callbacks work correctly (see PR.md for details)
+    Current.handoff_requested = true
   end
 
   # TODO: Future enhancement - Add team assignment capability

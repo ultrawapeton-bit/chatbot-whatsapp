@@ -18,7 +18,15 @@ class Captain::Conversation::ResponseBuilderJob < ApplicationJob
 
     handle_error(e)
   ensure
+    # Process handoff OUTSIDE the transaction so after_commit callbacks work properly
+    # This is because within a transaction, each save operation overrides previous_changes
+    # There's a separate gem to handle this: https://github.com/Shopify/ar_transaction_changes/
+    # But for us, moving the handoff outside the transaction works well enough
+    # This ensures Rails' dirty tracking (previous_changes, saved_change_to_*?) works correctly
+    process_handoff if @handoff_requested
+
     Current.executed_by = nil
+    Current.handoff_requested = nil
   end
 
   private
@@ -36,7 +44,10 @@ class Captain::Conversation::ResponseBuilderJob < ApplicationJob
                   )
                 end
 
-    return process_action('handoff') if handoff_requested?
+    if handoff_requested? || Current.handoff_requested
+      @handoff_requested = true
+      return
+    end
 
     create_messages
     Rails.logger.info("[CAPTAIN][ResponseBuilderJob] Incrementing response usage for #{account.id}")
@@ -73,13 +84,10 @@ class Captain::Conversation::ResponseBuilderJob < ApplicationJob
     @response['response'] == 'conversation_handoff'
   end
 
-  def process_action(action)
-    case action
-    when 'handoff'
-      I18n.with_locale(@assistant.account.locale) do
-        create_handoff_message
-        @conversation.bot_handoff!
-      end
+  def process_handoff
+    I18n.with_locale(@assistant.account.locale) do
+      create_handoff_message
+      @conversation.bot_handoff!
     end
   end
 
@@ -114,7 +122,7 @@ class Captain::Conversation::ResponseBuilderJob < ApplicationJob
 
   def handle_error(error)
     log_error(error)
-    process_action('handoff')
+    @handoff_requested = true
     true
   end
 
